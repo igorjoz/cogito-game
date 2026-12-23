@@ -1507,7 +1507,9 @@
   }
 }
 @media (max-height: 550px) {
-  .app :global(.map .legend) {display:none}
+  .app :global(.map .legend) {
+    display: none;
+  }
   .app :global(.map .zoom) {
     top: 6px;
     display: grid;
@@ -1551,4 +1553,11 @@
   .app :global(.map:has(.mini) .hint) {
     max-width: 92%;
   }
+}
+.app footer[hidden] {
+  display: none;
+}
+.app :global(.waiting span) {
+  font-size: 12px;
+  opacity: 0.8;
 }

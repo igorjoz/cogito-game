@@ -54,6 +54,8 @@ export type GameState = {
   bonus: boolean;
   studied: boolean;
   winner: number | null;
+  // The player who gave up, if the match ended that way.
+  resigned?: number;
   serial: number;
 };
 type Kind =
@@ -363,6 +365,14 @@ function finish(s: GameState) {
     }
   }
   s.winner = -1;
+}
+export function resign(state: GameState, p: number) {
+  if (state.winner !== null) throw Error("Mecz już się zakończył");
+  if (p !== 0 && p !== 1) throw Error("Nieznany gracz");
+  const s = structuredClone(state);
+  s.winner = 1 - p;
+  s.resigned = p;
+  return s;
 }
 export function applyAction(state: GameState, { k, i, j }: GameAction) {
   if (!getLegalActions(state).some((a) => a.k === k && a.i === i && a.j === j))

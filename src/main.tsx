@@ -46,6 +46,7 @@ import {
   GameState,
   GameAction,
   applyAction,
+  resign,
   createGame,
   getLegalActions,
   getPlayerView,
@@ -161,6 +162,8 @@ function App() {
   const online = useRoom((reply, action) => {
     if (reply.phase === "turn" && action && reply.game)
       afterAction(action, reply.game);
+    // The opponent moved: the board updates, open windows stay open.
+    else if (reply.phase === "wait" && screen === "wait") return;
     else
       change(
         reply.phase === "turn"
@@ -305,8 +308,18 @@ function App() {
     take = find("take");
   const home = screen === "home",
     playing = screen === "play";
-  const board = playing || !!step || screen === "brief";
-  const victory = s?.winner === 0 || ((s?.winner ?? -1) >= 0 && !s?.bot);
+  const watching = screen === "wait" && !!remote?.game;
+  const board = playing || !!step || screen === "brief" || watching;
+  const victory = remote
+    ? s?.winner === remote.seat
+    : s?.winner === 0 || ((s?.winner ?? -1) >= 0 && !s?.bot);
+  function giveUp() {
+    if (remote) online.resign();
+    else {
+      save(resign(s, s.bot ? 0 : s.p));
+      change("result");
+    }
+  }
   useEffect(() => {
     const won = victory;
     music(
@@ -391,8 +404,12 @@ function App() {
           {remote && <button onClick={() => online.refresh()}>Odśwież</button>}
         </div>
       )}
-      {screen === "wait" && remote && (
-        <Waiting reply={remote} leave={() => change("home")} />
+      {screen === "wait" && remote && !watching && (
+        <Waiting
+          reply={remote}
+          leave={() => change("home")}
+          resign={() => open("resign")}
+        />
       )}
       {home && (
         <>
@@ -636,7 +653,11 @@ function App() {
         <section className="veil">
           <div className="panel">
             <small>
-              {s.hold === 2 ? "Zdobycie Obserwatorium" : "Koniec 12. rundy"}
+              {s.resigned !== undefined
+                ? factionName(s.resigned) + " poddają mecz"
+                : s.hold === 2
+                  ? "Zdobycie Obserwatorium"
+                  : "Koniec 12. rundy"}
             </small>
             <h2>
               {s.winner === -1
@@ -721,6 +742,13 @@ function App() {
                 last={step?.action ?? last}
               />
             </Suspense>
+            {watching && (
+              <Waiting
+                reply={remote!}
+                leave={() => change("home")}
+                resign={() => open("resign")}
+              />
+            )}
             {step && (
               <section className="playback">
                 <div role="status">
@@ -907,7 +935,7 @@ function App() {
               </>
             )}
           </div>
-          <footer inert={!playing}>
+          <footer inert={!playing} hidden={watching}>
             <button onClick={() => open("study")}>
               <FlaskConical />
               Badania
@@ -960,7 +988,27 @@ function App() {
                   Wróć do gry
                 </button>
                 <button onClick={() => open("help")}>Jak grać?</button>
+                {playing && (
+                  <button onClick={() => open("resign")}>Poddaj się</button>
+                )}
                 <button onClick={() => change("home")}>Menu główne</button>
+              </>
+            )}
+            {modal === "resign" && s?.winner === null && (
+              <>
+                <h2>Poddać mecz?</h2>
+                <p>
+                  {remote
+                    ? "Rywal wygra, a pokój zostanie zamknięty."
+                    : s.bot
+                      ? "Komputer wygra ten mecz."
+                      : factionName(s.p) +
+                        " oddają zwycięstwo. Zapis meczu się zakończy."}
+                </p>
+                <button className="primary" onClick={giveUp}>
+                  Poddaj się
+                </button>
+                <button onClick={close}>Graj dalej</button>
               </>
             )}
             {modal === "replace" && (

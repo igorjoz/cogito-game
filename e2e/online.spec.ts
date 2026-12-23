@@ -14,6 +14,8 @@ test("play across independent browsers, keep a separate room session", async ({
   await q.getByRole("button", { name: /Astronomowie/ }).click();
   await q.getByRole("button", { name: "Dołącz" }).click();
   await expect(q.getByText("Tura rywala")).toBeVisible();
+  // The waiting player watches their own side of the board.
+  await expect(q.locator("canvas")).toBeVisible({ timeout: 12000 });
   await expect(p.locator("canvas")).toBeVisible({ timeout: 12000 });
   await p.getByRole("button", { name: "Gospodarka" }).click();
   await p.getByRole("button", { name: /A1 • Kryształ/ }).click();
@@ -21,12 +23,23 @@ test("play across independent browsers, keep a separate room session", async ({
   await p.getByTitle("Zamknij").click();
   await p.getByText("Zakończ turę").click();
   await p.getByText("Potwierdź").click();
-  await expect(q.locator("canvas")).toBeVisible({ timeout: 12000 });
-  await expect(p.locator("canvas")).toHaveCount(0);
+  await expect(q.getByText("Zakończ turę")).toBeVisible({ timeout: 12000 });
+  await expect(p.getByText("Tura rywala")).toBeVisible();
+  await expect(p.locator("canvas")).toBeVisible();
   await q.reload();
   await q.getByText("Gra online").click();
   await q.getByText(/Wznów pokój/).click();
   await expect(q.locator("canvas")).toBeVisible();
+  // The host gives up while waiting; both see the result.
+  await p.getByRole("button", { name: "Poddaj się" }).click();
+  await p
+    .getByRole("dialog")
+    .getByRole("button", { name: "Poddaj się" })
+    .click();
+  await expect(p.getByText("Matematycy poddają mecz")).toBeVisible();
+  await expect(q.getByText(/Wygrywają Astronomowie/)).toBeVisible({
+    timeout: 12000,
+  });
   await p.close();
   await q.close();
 });

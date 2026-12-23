@@ -6,6 +6,7 @@ import {
   GameState,
   GameAction,
   forecast,
+  resign,
 } from "./engine";
 import { factions } from "./data";
 type Row = {
@@ -25,6 +26,8 @@ export type Database = { prepare: (query: string) => Stmt };
 export type Session = { code: string; token: string };
 export type Reply = Session & {
   version: number;
+  // 0 for the host, 1 for the guest.
+  seat: number;
   phase: "wait" | "turn" | "finished" | "lobby";
   game?: GameState;
   actions?: GameAction[];
@@ -33,34 +36,67 @@ export type Reply = Session & {
 const send = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const invalid = (error: string, status = 400) => send({ error }, status);
+const busy = () =>
+  Response.json(
+    { error: "Za dużo żądań. Odczekaj chwilę i spróbuj ponownie." },
+    {
+      status: 429,
+      headers: { "Cache-Control": "no-store", "Retry-After": "60" },
+    },
+  );
 const expires = () => Date.now() + 86400000;
-function snapshot(row: Row, token: string): Reply {
-  const { code, version } = row,
-    base = { code, token, version };
-  if (!row.guest) return { ...base, phase: "lobby" };
-  const s = JSON.parse(row.state) as GameState;
-  if (s.winner !== null) return { ...base, phase: "finished", game: s };
-  if ((s.p === 0 ? row.host : row.guest) !== token)
-    return { ...base, phase: "wait" };
-  const v = getPlayerView(s),
-    actions = getLegalActions(s),
-    hits: Record<string, number[]> = {};
-  for (const a of actions)
-    if (a.k === "attack") hits[a.i + "-" + a.j] = forecast(s, a.i, a.j);
-  const game: GameState = {
+// A room nobody joined is dropped sooner, so abandoned lobbies free their slot.
+const lobbyExpires = () => Date.now() + 3600000;
+const limits = new Map<string, number[]>();
+// Sliding-window limit per client and bucket, kept in memory.
+export function limited(
+  key: string,
+  max: number,
+  windowMs: number,
+  now = Date.now(),
+) {
+  const recent = (limits.get(key) ?? []).filter((t) => t > now - windowMs);
+  const blocked = recent.length >= max;
+  if (!blocked) recent.push(now);
+  limits.set(key, recent);
+  if (limits.size > 5000)
+    for (const [k, list] of limits)
+      if (!list.length || list[list.length - 1] <= now - 3600000)
+        limits.delete(k);
+  return blocked;
+}
+// What player `me` may see: their own view of the board, with `p` set to `me`
+// so the client draws it from their side, also during the opponent's turn.
+function mask(s: GameState, me: number): GameState {
+  const v = getPlayerView(s, me);
+  return {
     ...s,
+    p: me,
     units: v.units,
     towns: v.towns,
     mined: s.mined.filter((i) => v.view.includes(i)),
     seed: 0,
     board: [...s.board].map((t, i) => (v.seen.includes(i) ? t : ".")).join(""),
     players: s.players.map((a, p) =>
-      p === s.p
+      p === me
         ? a
         : { ...a, stock: [0, 0], pw: 0, tech: [], seen: [], memory: {} },
     ),
   };
-  return { ...base, phase: "turn", game, actions, hits };
+}
+function snapshot(row: Row, token: string): Reply {
+  const { code, version } = row,
+    seat = token === row.host ? 0 : 1,
+    base = { code, token, version, seat };
+  if (!row.guest) return { ...base, phase: "lobby" };
+  const s = JSON.parse(row.state) as GameState;
+  if (s.winner !== null) return { ...base, phase: "finished", game: s };
+  if (s.p !== seat) return { ...base, phase: "wait", game: mask(s, seat) };
+  const actions = getLegalActions(s),
+    hits: Record<string, number[]> = {};
+  for (const a of actions)
+    if (a.k === "attack") hits[a.i + "-" + a.j] = forecast(s, a.i, a.j);
+  return { ...base, phase: "turn", game: mask(s, seat), actions, hits };
 }
 export async function roomApi(req: Request, db: Database) {
   if (
@@ -73,6 +109,9 @@ export async function roomApi(req: Request, db: Database) {
     req.headers.get("origin") !== new URL(req.url).origin
   )
     return invalid("Niedozwolone źródło", 403);
+  // serve.mjs sets this header from the proxy; on Cloudflare it is the client IP.
+  const client = req.headers.get("cf-connecting-ip") || "local";
+  if (limited("all:" + client, 240, 60000)) return busy();
   if (Number(req.headers.get("content-length")) > 1024)
     return invalid("Za duże żądanie", 413);
   const raw = await req.text();
@@ -88,6 +127,7 @@ export async function roomApi(req: Request, db: Database) {
   if (["create", "join"].includes(op) && (!Number.isInteger(f) || !factions[f]))
     return invalid("Wybierz lud");
   if (op === "create") {
+    if (limited("create:" + client, 8, 600000)) return busy();
     await db
       .prepare("DELETE FROM rooms WHERE expires <= ?")
       .bind(Date.now())
@@ -97,7 +137,7 @@ export async function roomApi(req: Request, db: Database) {
       host: crypto.randomUUID(),
       guest: null,
       version: 0,
-      expires: expires(),
+      expires: lobbyExpires(),
       state: JSON.stringify({
         first: f,
         seed: random === true ? 1 + Math.floor(Math.random() * 999999) : 0,
@@ -134,15 +174,22 @@ export async function roomApi(req: Request, db: Database) {
     )
       return invalid("Brak dostępu do pokoju", 403);
     if (op === "poll") return send(snapshot(row, token));
-    if (op !== "move" || !move || !row.guest || version !== row.version)
-      return invalid("Odśwież stan pokoju", 409);
+    if (!row.guest) return invalid("Rywal jeszcze nie dołączył", 409);
     const s = JSON.parse(row.state) as GameState;
-    if ((s.p === 0 ? row.host : row.guest) !== token)
-      return invalid("Trwa tura przeciwnika", 403);
-    try {
-      row.state = JSON.stringify(applyAction(s, move));
-    } catch {
-      return invalid("Niedozwolona akcja");
+    if (s.winner !== null) return invalid("Mecz już się zakończył", 409);
+    if (op === "resign")
+      // Allowed in either player's turn, so no version check.
+      row.state = JSON.stringify(resign(s, token === row.host ? 0 : 1));
+    else {
+      if (op !== "move" || !move || version !== row.version)
+        return invalid("Odśwież stan pokoju", 409);
+      if ((s.p === 0 ? row.host : row.guest) !== token)
+        return invalid("Trwa tura przeciwnika", 403);
+      try {
+        row.state = JSON.stringify(applyAction(s, move));
+      } catch {
+        return invalid("Niedozwolona akcja");
+      }
     }
   }
   const result = await db

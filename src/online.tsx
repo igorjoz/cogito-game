@@ -15,7 +15,8 @@ export function useRoom(onPhase: (reply: Reply, a?: GameAction) => void) {
     [error, report] = useState(""),
     [busy, setBusy] = useState(false),
     [resume, remember] = useState(lastRoom);
-  const inFlight = useRef<AbortController | null>(null);
+  const inFlight = useRef<AbortController | null>(null),
+    polling = useRef(false);
   function leave() {
     inFlight.current?.abort();
     inFlight.current = null;
@@ -24,9 +25,14 @@ export function useRoom(onPhase: (reply: Reply, a?: GameAction) => void) {
     report("");
   }
   async function request(op: string, data: object = {}, move?: GameAction) {
-    if (inFlight.current) return;
+    if (inFlight.current) {
+      // A player's own request must not be lost to a background poll.
+      if (op === "poll" || !polling.current) return;
+      inFlight.current.abort();
+    }
     const abort = new AbortController();
     inFlight.current = abort;
+    polling.current = op === "poll";
     const timer = setTimeout(() => abort.abort(), 12000);
     setBusy(true);
     try {
@@ -50,13 +56,14 @@ export function useRoom(onPhase: (reply: Reply, a?: GameAction) => void) {
         else localStorage.removeItem(key);
       } catch {}
       report("");
-      setSnapshot(next);
       if (
         op !== "poll" ||
         snapshot?.phase !== next.phase ||
         snapshot.version !== next.version
-      )
+      ) {
+        setSnapshot(next);
         onPhase(next, move);
+      }
     } catch (e) {
       if (inFlight.current === abort)
         report(
@@ -74,10 +81,14 @@ export function useRoom(onPhase: (reply: Reply, a?: GameAction) => void) {
   }
   const refresh = () => resume && request("poll", resume);
   useEffect(() => {
-    if (snapshot?.phase !== "lobby" && snapshot?.phase !== "wait") return;
-    const t = setInterval(() => {
-      if (!document.hidden) refresh();
-    }, 3500);
+    if (!snapshot || snapshot.phase === "finished") return;
+    // During one's own turn only a resignation can change the room.
+    const t = setInterval(
+      () => {
+        if (!document.hidden) refresh();
+      },
+      snapshot.phase === "turn" ? 8000 : 3500,
+    );
     return () => clearInterval(t);
   }, [snapshot]);
   return {
@@ -90,10 +101,32 @@ export function useRoom(onPhase: (reply: Reply, a?: GameAction) => void) {
     request,
     play: (a: GameAction) =>
       request("move", { ...resume, version: snapshot?.version }, a),
+    resign: () => resume && request("resign", resume),
   };
 }
-export function Waiting({ reply, leave }: { reply: Reply; leave: () => void }) {
+export function Waiting({
+  reply,
+  leave,
+  resign,
+}: {
+  reply: Reply;
+  leave: () => void;
+  resign: () => void;
+}) {
   const [copied, set] = useState(false);
+  if (reply.phase === "wait" && reply.game)
+    // The board stays visible behind this bar, from this player's side.
+    return (
+      <section className="playback waiting">
+        <div role="status">
+          <small>Pokój {reply.code}</small>
+          <strong>Tura rywala</strong>
+          <span>Plansza odświeży się po jego ruchach.</span>
+        </div>
+        <button onClick={resign}>Poddaj się</button>
+        <button onClick={leave}>Menu główne</button>
+      </section>
+    );
   return (
     <section className="veil">
       <div className="panel">

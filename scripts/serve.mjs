@@ -45,9 +45,7 @@ const DB = {
   }),
 };
 
-const { default: worker } = await import(
-  join(root, "dist/server/index.js")
-);
+const { default: worker } = await import(join(root, "dist/server/index.js"));
 
 createServer(async (req, res) => {
   try {
@@ -64,6 +62,15 @@ createServer(async (req, res) => {
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers))
       if (typeof v === "string") headers.set(k, v);
+    // The rate limit keys on this header. Caddy (no trusted_proxies) replaces
+    // X-Forwarded-For with the real client IP; never trust a client-sent value.
+    const forwarded = req.headers["x-forwarded-for"];
+    headers.set(
+      "cf-connecting-ip",
+      (typeof forwarded === "string" && forwarded.split(",").at(-1).trim()) ||
+        req.socket.remoteAddress ||
+        "unknown",
+    );
     const proto = req.headers["x-forwarded-proto"] ?? "http";
     const reply = await worker.fetch(
       new Request(`${proto}://${req.headers.host}${req.url}`, {

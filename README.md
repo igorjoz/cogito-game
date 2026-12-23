@@ -8,7 +8,7 @@ A Polish-language turn-based strategy game built with Three.js for one or two pl
 - **Online game** lets you create a room. The host picks the map and a faction and shares the code with the other player. The opponent picks a different faction, enters the code and joins. The host goes first. A room admits only the second player, with no spectators.
 - **Classic map** keeps the original layout. Clicking its name switches to a random symmetric terrain layout that keeps the resource deposits, academies and the road to the centre.
 
-The available factions are Mathematicians, Geographers, Biologists, Physicists, Chemists and Astronomers. The help menu explains movement, combat and scoring. Drag to pan the board. Use the mouse wheel or two fingers to zoom. N selects the next unit, Escape closes a window or cancels a selection.
+The available factions are Mathematicians, Geographers, Biologists, Physicists, Chemists and Astronomers. The help menu explains movement, combat and scoring. The pause menu has a "Poddaj się" (Resign) button that ends the match. Drag to pan the board. Use the mouse wheel or two fingers to zoom. N selects the next unit, Escape closes a window or cancels a selection.
 
 ## Map and animations
 
@@ -49,7 +49,8 @@ Open the address Vite prints. A local in-memory SQLite adapter keeps rooms until
 
 - The local save `cogito-v1` supports versions 0.1 and 0.2. Older games keep the classic map and get an empty storehouse.
 - A separate entry `cogito-room` stores the code and the private key of the last online session. Players should share only the code. Without the saved key, a seat cannot be recovered. A new room replaces the previous entry.
-- The server checks the seat's identity, the state version and that each action is legal. Until the game ends, the active client receives only the visible part of the map. The other client waits and checks for updates every 3.5 seconds. A room expires after 24 hours without an action. Expired records are deleted when the next room is created.
+- The server checks the seat's identity, the state version and that each action is legal. Until the game ends, each client receives only the part of the map its player can see. The waiting player watches the board from their own side and checks for updates every 3.5 seconds; the active player checks every 8 seconds, so a resignation shows up during their turn. Either player can resign at any time, also during the opponent's turn. A room nobody joined expires after 1 hour, a started room after 24 hours without an action. Expired records are deleted when the next room is created.
+- The room API allows 240 requests a minute and 8 new rooms per 10 minutes from one client, and answers 429 above that. The limits are kept in memory per server process. `scripts/serve.mjs` takes the client address from `X-Forwarded-For`, which Caddy sets.
 - Deployment needs a Worker with a D1 database bound as DB and the migration from the drizzle folder. Static hosting alone cannot run rooms. `npm.cmd run db:generate` creates new migrations after a schema change.
 
 ## Self-hosting on a VPS
