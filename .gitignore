@@ -5,3 +5,4 @@ playwright-report
 *.log
 release/
 *.tar.gz
+data/

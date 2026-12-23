@@ -52,6 +52,21 @@ Open the address Vite prints. A local in-memory SQLite adapter keeps rooms until
 - The server checks the seat's identity, the state version and that each action is legal. Until the game ends, the active client receives only the visible part of the map. The other client waits and checks for updates every 3.5 seconds. A room expires after 24 hours without an action. Expired records are deleted when the next room is created.
 - Deployment needs a Worker with a D1 database bound as DB and the migration from the drizzle folder. Static hosting alone cannot run rooms. `npm.cmd run db:generate` creates new migrations after a schema change.
 
+## Self-hosting on a VPS
+
+The game is also live at https://cogito.igorjoz.com, served from a VPS without Cloudflare. `scripts/serve.mjs` runs the built Worker on Node with a file-based SQLite database instead of D1. At startup it applies the migrations from the drizzle folder that have not run yet, so rooms survive a restart.
+
+```bash
+npm ci && npm run build
+node scripts/serve.mjs   # PORT=3040, HOST=127.0.0.1, DB_FILE=data/cogito.db by default
+```
+
+On the server, the systemd unit `cogito.service` runs the process as `ubuntu`. Caddy proxies `cogito.igorjoz.com` to `127.0.0.1:3040` and handles HTTPS. The site block is in `/etc/caddy/igorjoz.caddy`. To deploy a change, run:
+
+```bash
+npm run build && sudo systemctl restart cogito
+```
+
 ## Tests and release
 
 - `npm.cmd test` checks the rules, 500 maps and 120 simulations between factions.
